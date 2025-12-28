@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Atmospheric Weather Window</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,400&display=swap');
+
+        :root {
+            --frame-color: #3e2723; /* Dark wood */
+            --frame-width: 12px;
+            --glass-reflection: rgba(255, 255, 255, 0.1);
+            --text-color: rgba(255, 255, 255, 0.9);
+            --text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Cormorant Garamond', serif;
+        }
+
+        /* Main Container acting as the Window */
+        #window-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #1a1a1a;
+            overflow: hidden;
+        }
+
+        /* The Sky/Background Layer */
+        #sky-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, #87CEEB, #E0F6FF); /* Default Day */
+            transition: background 1.5s ease;
+            z-index: 1;
+        }
+
+        /* The Canvas for Particles (Rain, Snow, Dust) */
+        #particle-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+        }
+
+        /* The Glass Texture & Frame Overlay */
+        #glass-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 3;
+            /* Subtle vignette and reflection */
+            background: 
+                radial-gradient(circle at 70% 20%, var(--glass-reflection) 0%, transparent 20%),
+                radial-gradient(ellipse at center, transparent 80%, rgba(0,0,0,0.2) 100%);
+            /* The Window Frame border */
+            border: var(--frame-width) solid var(--frame-color);
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+            pointer-events: none; /* Let clicks pass through if needed */
+        }
+
+        /* Inner crossbar (Mullion) for window aesthetic */
+        #glass-layer::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 50%;
+            width: 8px;
+            height: 100%;
+            background: var(--frame-color);
+            transform: translateX(-50%);
+            box-shadow: 
+                inset 2px 0 5px rgba(0,0,0,0.3),
+                inset -2px 0 5px rgba(0,0,0,0.3),
+                5px 0 10px rgba(0,0,0,0.2);
+        }
+        
+        #glass-layer::before {
+            content: '';
+            position: absolute;
+            top: 60%;
+            left: 0;
+            width: 100%;
+            height: 8px;
+            background: var(--frame-color);
+            transform: translateY(-50%);
+            box-shadow: 
+                inset 0 2px 5px rgba(0,0,0,0.3),
+                inset 0 -2px 5px rgba(0,0,0,0.3),
+                0 5px 10px rgba(0,0,0,0.2);
+        }
+
+        /* Data Display */
+        #info-panel {
+            position: absolute;
+            bottom: 25px; /* Above bottom frame */
+            right: 25px;  /* Inside right frame */
+            z-index: 4;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            color: var(--text-color);
+            text-shadow: var(--text-shadow);
+            opacity: 0; /* Hidden until loaded */
+            transition: opacity 1s ease;
+        }
+
+        /* Navigation Controls */
+        #nav-container {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            margin-bottom: 2px;
+            font-size: 1.1rem;
+            user-select: none;
+        }
+
+        .nav-btn {
+            cursor: pointer;
+            padding: 0 8px;
+            opacity: 0.6;
+            transition: opacity 0.3s, transform 0.2s;
+        }
+        .nav-btn:hover { opacity: 1; transform: scale(1.1); }
+        
+        #date-display {
+            min-width: 90px;
+            text-align: center;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+
+        #temp-display {
+            font-size: 3rem;
+            line-height: 0.9;
+            font-weight: 300;
+            margin: 5px 0;
+        }
+
+        #condition-display {
+            font-size: 1.2rem;
+            font-style: italic;
+            opacity: 0.9;
+        }
+
+        #feels-like {
+            font-size: 0.9rem;
+            opacity: 0.8;
+            margin-top: 4px;
+        }
+
+        /* Loading / Error State */
+        #status-msg {
+            position: absolute;
+            z-index: 5;
+            color: white;
+            background: rgba(0,0,0,0.6);
+            padding: 10px 20px;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            pointer-events: auto;
+            cursor: pointer;
+        }
+
+        /* Celestial Bodies (Sun/Moon) */
+        #celestial-body {
+            position: absolute;
+            top: 15%;
+            right: 20%;
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: #fff;
+            box-shadow: 0 0 40px rgba(255, 255, 200, 0.6);
+            transition: all 1.5s ease;
+            z-index: 1; /* Same as sky, but rendered after background */
+        }
+
+        /* Cloud Layers */
+        .cloud {
+            position: absolute;
+            background: #fff;
+            border-radius: 50%;
+            opacity: 0.8;
+            filter: blur(15px);
+            z-index: 1;
+            transition: opacity 2s ease;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="window-container">
+        <div id="sky-layer"></div>
+        <div id="celestial-body" style="opacity: 0;"></div>
+        <!-- Container for CSS clouds -->
+        <div id="cloud-container"></div>
+        
+        <canvas id="particle-canvas"></canvas>
+        
+        <div id="glass-layer"></div>
+        
+        <div id="info-panel">
+            <div id="nav-container">
+                <span id="prev-btn" class="nav-btn" onclick="changeDay(-1)">&#8249;</span>
+                <span id="date-display">Today</span>
+                <span id="next-btn" class="nav-btn" onclick="changeDay(1)">&#8250;</span>
+            </div>
+            <div id="temp-display">--°</div>
+            <div id="condition-display">Loading...</div>
+            <div id="feels-like"></div>
+        </div>
+
+        <div id="status-msg" onclick="requestLocation()">
+            Click to Enable Location
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Configuration & State
+         */
+        const state = {
+            lat: null,
+            lon: null,
+            
+            // Raw API Data
+            dataCurrent: null,
+            dataDaily: null,
+
+            // View State
+            dayIndex: 0, // 0 = Today, 1 = Tomorrow, etc.
+
+            // Display Values
+            tempDisplay: '',
+            descDisplay: '',
+            subTextDisplay: '',
+            
+            // Visual Config
+            isDay: 1,
+            weatherCode: 0,
+            
+            // Animation
+            particles: [],
+            animationId: null
+        };
+
+        const elements = {
+            sky: document.getElementById('sky-layer'),
+            celestial: document.getElementById('celestial-body'),
+            clouds: document.getElementById('cloud-container'),
+            canvas: document.getElementById('particle-canvas'),
+            ctx: document.getElementById('particle-canvas').getContext('2d'),
+            
+            // UI
+            panel: document.getElementById('info-panel'),
+            date: document.getElementById('date-display'),
+            temp: document.getElementById('temp-display'),
+            condition: document.getElementById('condition-display'),
+            feels: document.getElementById('feels-like'),
+            prevBtn: document.getElementById('prev-btn'),
+            nextBtn: document.getElementById('next-btn'),
+            
+            status: document.getElementById('status-msg')
+        };
+
+        // Resize Canvas
+        function resizeCanvas() {
+            elements.canvas.width = window.innerWidth;
+            elements.canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        /**
+         * Weather Logic
+         */
+        
+        function getWeatherType(code) {
+            // 0: Clear, 1-3: Cloudy, 45-48: Fog, 51-67: Rain, 71-77: Snow, 95-99: Storm
+            if (code === 0 || code === 1) return 'CLEAR';
+            if (code === 2 || code === 3) return 'CLOUDY';
+            if (code >= 45 && code <= 48) return 'FOG';
+            if (code >= 51 && code <= 67 || (code >= 80 && code <= 82)) return 'RAIN';
+            if (code >= 71 && code <= 77 || (code >= 85 && code <= 86)) return 'SNOW';
+            if (code >= 95) return 'STORM';
+            return 'UNKNOWN';
+        }
+
+        function getWeatherDescription(code) {
+            const codes = {
+                0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',
+                45: 'Foggy', 48: 'Depositing rime fog',
+                51: 'Light drizzle', 53: 'Drizzle', 55: 'Dense drizzle',
+                61: 'Slight rain', 63: 'Rain', 65: 'Heavy rain',
+                71: 'Slight snow', 73: 'Snowfall', 75: 'Heavy snow',
+                77: 'Snow grains',
+                80: 'Slight rain showers', 81: 'Rain showers', 82: 'Violent rain showers',
+                85: 'Slight snow showers', 86: 'Heavy snow showers',
+                95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Heavy hail storm'
+            };
+            return codes[code] || 'Unknown';
+        }
+
+        function requestLocation() {
+            elements.status.innerText = "Locating...";
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        state.lat = position.coords.latitude;
+                        state.lon = position.coords.longitude;
+                        elements.status.style.display = 'none';
+                        fetchWeather();
+                    },
+                    (error) => {
+                        console.error("Geo Error:", error);
+                        // Fallback to London if denied
+                        state.lat = 51.5074;
+                        state.lon = -0.1278;
+                        elements.status.innerText = "Location denied. Showing London.";
+                        setTimeout(() => elements.status.style.display = 'none', 3000);
+                        fetchWeather();
+                    }
+                );
+            } else {
+                elements.status.innerText = "Geolocation not supported.";
+            }
+        }
+
+        async function fetchWeather() {
+            if (!state.lat || !state.lon) return;
+
+            try {
+                // Request current AND daily forecast
+                const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.lat}&longitude=${state.lon}&current=temperature_2m,apparent_temperature,is_day,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
+                
+                const response = await fetch(url);
+                const data = await response.json();
+
+                state.dataCurrent = data.current;
+                state.dataDaily = data.daily;
+                
+                // Initialize View
+                renderDay(0);
+
+            } catch (err) {
+                console.error("API Error", err);
+                elements.status.style.display = 'block';
+                elements.status.innerText = "Weather unavailable.";
+            }
+        }
+
+        /**
+         * Change View (Day Scroll)
+         */
+        function changeDay(delta) {
+            if (!state.dataDaily) return;
+            
+            const maxDays = state.dataDaily.time.length - 1;
+            let newIndex = state.dayIndex + delta;
+
+            if (newIndex < 0) newIndex = 0;
+            if (newIndex > maxDays) newIndex = maxDays;
+
+            state.dayIndex = newIndex;
+            renderDay(newIndex);
+        }
+
+        function renderDay(index) {
+            const daily = state.dataDaily;
+            
+            // 1. Determine Date Label
+            let dateLabel = "Today";
+            if (index === 1) dateLabel = "Tomorrow";
+            else if (index > 1) {
+                const dateObj = new Date(daily.time[index]);
+                const options = { weekday: 'short', day: 'numeric' };
+                dateLabel = dateObj.toLocaleDateString('en-US', options);
+            }
+
+            // 2. Set Data based on Index
+            if (index === 0) {
+                // TODAY: Use Current Data for accuracy
+                const current = state.dataCurrent;
+                state.weatherCode = current.weather_code;
+                state.isDay = current.is_day; // Respect actual day/night
+                state.tempDisplay = `${Math.round(current.temperature_2m)}°`;
+                state.descDisplay = getWeatherDescription(state.weatherCode);
+                state.subTextDisplay = `Feels like ${Math.round(current.apparent_temperature)}°`;
+            } else {
+                // FUTURE: Use Forecast Data
+                state.weatherCode = daily.weather_code[index];
+                state.isDay = 1; // Always show "Day" view for future forecasts to see weather clearly
+                
+                const max = Math.round(daily.temperature_2m_max[index]);
+                const min = Math.round(daily.temperature_2m_min[index]);
+                
+                state.tempDisplay = `${max}°`;
+                state.descDisplay = getWeatherDescription(state.weatherCode);
+                state.subTextDisplay = `Low: ${min}°`;
+            }
+
+            // 3. Update UI Elements
+            elements.date.innerText = dateLabel;
+            elements.temp.innerText = state.tempDisplay;
+            elements.condition.innerText = state.descDisplay;
+            elements.feels.innerText = state.subTextDisplay;
+            
+            // Hide/Dim buttons if at bounds
+            elements.prevBtn.style.opacity = index === 0 ? '0.2' : '0.6';
+            elements.prevBtn.style.pointerEvents = index === 0 ? 'none' : 'auto';
+            elements.nextBtn.style.opacity = index >= (daily.time.length - 1) ? '0.2' : '0.6';
+            
+            elements.panel.style.opacity = 1;
+
+            // 4. Update Visuals
+            setAtmosphere();
+        }
+
+        /**
+         * Visuals & Animation
+         */
+
+        function setAtmosphere() {
+            const type = getWeatherType(state.weatherCode);
+            const isDay = state.isDay;
+
+            // 1. Sky Gradient & Celestial Body
+            if (isDay) {
+                if (type === 'CLEAR') {
+                    elements.sky.style.background = 'linear-gradient(to bottom, #4CA1AF, #C4E0E5)'; // Bright clear
+                    setCelestial('sun');
+                } else if (type === 'RAIN' || type === 'STORM') {
+                    elements.sky.style.background = 'linear-gradient(to bottom, #2C3E50, #4C5866)'; // Dark Stormy
+                    setCelestial('none');
+                } else {
+                    elements.sky.style.background = 'linear-gradient(to bottom, #606c88, #3f4c6b)'; // Grey Cloudy
+                    setCelestial('hidden-sun');
+                }
+            } else {
+                // Night
+                if (type === 'CLEAR') {
+                    elements.sky.style.background = 'linear-gradient(to bottom, #0F2027, #203A43, #2C5364)'; // Clear Night
+                    setCelestial('moon');
+                } else {
+                    elements.sky.style.background = 'linear-gradient(to bottom, #000000, #151515)'; // Dark Night
+                    setCelestial('none');
+                }
+            }
+
+            // 2. Cloud Generation (CSS)
+            generateClouds(type);
+
+            // 3. Particle System (Canvas)
+            initParticles(type, isDay);
+        }
+
+        function setCelestial(type) {
+            elements.celestial.style.opacity = 0;
+            // Short timeout to allow fade out before fade in
+            setTimeout(() => {
+                if (type === 'sun') {
+                    elements.celestial.style.background = '#FFD700';
+                    elements.celestial.style.boxShadow = '0 0 60px rgba(255, 215, 0, 0.8)';
+                    elements.celestial.style.opacity = 1;
+                    elements.celestial.style.top = '10%';
+                    elements.celestial.style.right = '10%';
+                } else if (type === 'hidden-sun') {
+                    elements.celestial.style.background = '#FFF';
+                    elements.celestial.style.boxShadow = '0 0 80px rgba(255, 255, 255, 0.5)';
+                    elements.celestial.style.opacity = 0.4;
+                    elements.celestial.style.top = '10%';
+                    elements.celestial.style.right = '10%';
+                } else if (type === 'moon') {
+                    elements.celestial.style.background = '#F4F6F0';
+                    elements.celestial.style.boxShadow = '0 0 30px rgba(255, 255, 255, 0.3)';
+                    elements.celestial.style.opacity = 1;
+                    elements.celestial.style.top = '15%';
+                    elements.celestial.style.right = '20%';
+                }
+            }, 500);
+        }
+
+        function generateClouds(type) {
+            elements.clouds.innerHTML = ''; // Clear existing
+            let cloudCount = 0;
+            
+            if (type === 'CLEAR') cloudCount = 1;
+            if (type === 'CLOUDY') cloudCount = 5;
+            if (type === 'RAIN' || type === 'STORM' || type === 'SNOW') cloudCount = 8;
+            if (type === 'FOG') cloudCount = 0; // Handled by CSS overlay or just thick particles
+
+            for (let i = 0; i < cloudCount; i++) {
+                const cloud = document.createElement('div');
+                cloud.classList.add('cloud');
+                
+                // Randomize appearance
+                const width = 100 + Math.random() * 300;
+                const height = width * 0.6;
+                const top = Math.random() * 40; // Top 40% of screen
+                const duration = 20 + Math.random() * 40;
+                
+                cloud.style.width = `${width}px`;
+                cloud.style.height = `${height}px`;
+                cloud.style.top = `${top}%`;
+                
+                // Animation loop using simple keyframes via Web Animations API or just CSS
+                cloud.style.left = `${-20 - Math.random() * 20}%`;
+                
+                // Darker clouds for rain
+                if (type === 'RAIN' || type === 'STORM') {
+                    cloud.style.background = '#555';
+                    cloud.style.opacity = 0.7;
+                }
+
+                // Append
+                elements.clouds.appendChild(cloud);
+
+                // Animate
+                cloud.animate([
+                    { transform: 'translateX(-100vw)' },
+                    { transform: 'translateX(150vw)' }
+                ], {
+                    duration: duration * 1000,
+                    iterations: Infinity,
+                    delay: -Math.random() * (duration * 1000) // Start mid-flight
+                });
+            }
+        }
+
+        /**
+         * Canvas Particle System
+         */
+        function initParticles(type, isDay) {
+            // Cancel old loop
+            if (state.animationId) cancelAnimationFrame(state.animationId);
+            state.particles = [];
+
+            let particleCount = 0;
+            let particleType = 'none'; // 'rain', 'snow', 'dust'
+
+            if (type === 'RAIN' || type === 'STORM') {
+                particleCount = type === 'STORM' ? 300 : 150;
+                particleType = 'rain';
+            } else if (type === 'SNOW') {
+                particleCount = 100;
+                particleType = 'snow';
+            } else if (type === 'CLEAR' && isDay) {
+                particleCount = 30;
+                particleType = 'dust';
+            } else if (type === 'FOG') {
+                particleCount = 50;
+                particleType = 'fog';
+            }
+
+            // Init particles
+            for (let i = 0; i < particleCount; i++) {
+                state.particles.push(createParticle(particleType));
+            }
+
+            if (particleCount > 0) {
+                animateParticles(particleType);
+            } else {
+                elements.ctx.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
+            }
+        }
+
+        function createParticle(type) {
+            const w = elements.canvas.width;
+            const h = elements.canvas.height;
+            
+            return {
+                x: Math.random() * w,
+                y: Math.random() * h,
+                speedX: type === 'snow' ? (Math.random() - 0.5) * 1 : 0,
+                speedY: type === 'rain' ? 15 + Math.random() * 10 : (type === 'snow' ? 1 + Math.random() * 2 : 0.2 + Math.random() * 0.5),
+                size: type === 'dust' ? Math.random() * 2 : (Math.random() * 2 + 1),
+                opacity: Math.random() * 0.5 + 0.1,
+                swing: Math.random() * Math.PI * 2 // for snow sway
+            };
+        }
+
+        function animateParticles(type) {
+            const ctx = elements.ctx;
+            const w = elements.canvas.width;
+            const h = elements.canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+
+            state.particles.forEach(p => {
+                ctx.beginPath();
+                
+                if (type === 'rain') {
+                    ctx.strokeStyle = `rgba(174, 194, 224, ${p.opacity})`;
+                    ctx.lineWidth = 1;
+                    ctx.moveTo(p.x, p.y);
+                    ctx.lineTo(p.x, p.y + p.size * 5); // Long streaks
+                    ctx.stroke();
+                    
+                    p.y += p.speedY;
+                    if (p.y > h) {
+                        p.y = -20;
+                        p.x = Math.random() * w;
+                    }
+                } else if (type === 'snow') {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${p.opacity})`;
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    p.swing += 0.05;
+                    p.x += Math.sin(p.swing) * 0.5;
+                    p.y += p.speedY;
+                    
+                    if (p.y > h) {
+                        p.y = -10;
+                        p.x = Math.random() * w;
+                    }
+                } else if (type === 'dust') {
+                    ctx.fillStyle = `rgba(255, 223, 150, ${p.opacity})`;
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    p.y -= p.speedY; // Dust floats up slightly
+                    p.x += (Math.random() - 0.5) * 0.5;
+
+                    if (p.y < 0) {
+                        p.y = h + 10;
+                        p.x = Math.random() * w;
+                    }
+                } else if (type === 'fog') {
+                    ctx.fillStyle = `rgba(255, 255, 255, 0.05)`;
+                    ctx.arc(p.x, p.y, p.size * 20, 0, Math.PI * 2); // Huge blobs
+                    ctx.fill();
+                    p.x += 0.2;
+                    if(p.x > w + 50) p.x = -50;
+                }
+            });
+
+            // Occasional lightning for Storm
+            if (state.weatherCode >= 95 && Math.random() > 0.99) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${Math.random() * 0.5})`;
+                ctx.fillRect(0, 0, w, h);
+            }
+
+            state.animationId = requestAnimationFrame(() => animateParticles(type));
+        }
+
+        // Initialize on load
+        window.onload = function() {
+            // Check if user previously clicked
+            // Actually, we just show the button first to be polite about permission
+        };
+
+    </script>
+</body>
+</html>

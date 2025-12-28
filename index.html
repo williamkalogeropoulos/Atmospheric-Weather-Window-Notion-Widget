@@ -171,18 +171,61 @@
             margin-top: 4px;
         }
 
-        /* Loading / Error State */
-        #status-msg {
+        /* Loading / Error State / Search */
+        #status-container {
             position: absolute;
-            z-index: 5;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+
+        #status-msg {
             color: white;
             background: rgba(0,0,0,0.6);
             padding: 10px 20px;
             border-radius: 4px;
-            font-size: 0.9rem;
+            font-size: 1rem;
             pointer-events: auto;
             cursor: pointer;
+            transition: background 0.3s;
         }
+        #status-msg:hover { background: rgba(0,0,0,0.8); }
+
+        /* Search Input */
+        #search-box {
+            display: none; /* Hidden by default */
+            pointer-events: auto;
+        }
+        
+        #search-input {
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 1rem;
+            outline: none;
+            width: 200px;
+            text-align: center;
+        }
+        #search-input::placeholder { color: rgba(255,255,255,0.5); }
+
+        /* Corner Search Icon */
+        #search-trigger {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            color: rgba(255,255,255,0.5);
+            cursor: pointer;
+            font-size: 1.2rem;
+            pointer-events: auto;
+            transition: color 0.3s;
+        }
+        #search-trigger:hover { color: white; }
 
         /* Celestial Bodies (Sun/Moon) */
         #celestial-body {
@@ -234,8 +277,17 @@
             <div id="feels-like"></div>
         </div>
 
-        <div id="status-msg" onclick="requestLocation()">
-            Click to Enable Location
+        <!-- Search Icon (Top Left) -->
+        <div id="search-trigger" onclick="showSearchUI()" title="Search City">🔍</div>
+
+        <!-- Central Status / Search Box -->
+        <div id="status-container">
+            <div id="status-msg" onclick="requestLocation()">
+                Enable Location
+            </div>
+            <div id="search-box">
+                <input type="text" id="search-input" placeholder="City name (e.g., Paris)" onkeydown="handleSearchKey(event)">
+            </div>
         </div>
     </div>
 
@@ -246,6 +298,7 @@
         const state = {
             lat: null,
             lon: null,
+            city: null,
             
             // Raw API Data
             dataCurrent: null,
@@ -284,7 +337,10 @@
             prevBtn: document.getElementById('prev-btn'),
             nextBtn: document.getElementById('next-btn'),
             
-            status: document.getElementById('status-msg')
+            statusContainer: document.getElementById('status-container'),
+            statusMsg: document.getElementById('status-msg'),
+            searchBox: document.getElementById('search-box'),
+            searchInput: document.getElementById('search-input')
         };
 
         // Resize Canvas
@@ -326,27 +382,64 @@
         }
 
         function requestLocation() {
-            elements.status.innerText = "Locating...";
+            elements.statusMsg.innerText = "Locating...";
             if (navigator.geolocation) {
                 navigator.geolocation.getCurrentPosition(
                     (position) => {
                         state.lat = position.coords.latitude;
                         state.lon = position.coords.longitude;
-                        elements.status.style.display = 'none';
+                        elements.statusContainer.style.display = 'none';
                         fetchWeather();
                     },
                     (error) => {
                         console.error("Geo Error:", error);
-                        // Fallback to London if denied
-                        state.lat = 51.5074;
-                        state.lon = -0.1278;
-                        elements.status.innerText = "Location denied. Showing London.";
-                        setTimeout(() => elements.status.style.display = 'none', 3000);
-                        fetchWeather();
+                        // Show Search UI instead of just London
+                        showSearchUI("Location denied. Search City?");
                     }
                 );
             } else {
-                elements.status.innerText = "Geolocation not supported.";
+                showSearchUI("Geolocation not supported.");
+            }
+        }
+
+        function showSearchUI(msg) {
+            if(msg) elements.statusMsg.innerText = msg;
+            else elements.statusMsg.style.display = 'none';
+            
+            elements.searchBox.style.display = 'block';
+            elements.searchInput.focus();
+        }
+
+        function handleSearchKey(e) {
+            if (e.key === 'Enter') {
+                const city = elements.searchInput.value;
+                if (city) searchCity(city);
+            }
+        }
+
+        async function searchCity(cityName) {
+            elements.statusMsg.style.display = 'block';
+            elements.statusMsg.innerText = "Searching...";
+            elements.searchBox.style.display = 'none';
+
+            try {
+                const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`;
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (data.results && data.results.length > 0) {
+                    state.lat = data.results[0].latitude;
+                    state.lon = data.results[0].longitude;
+                    state.city = data.results[0].name;
+                    
+                    elements.statusContainer.style.display = 'none';
+                    fetchWeather();
+                } else {
+                    showSearchUI("City not found. Try again.");
+                }
+            } catch (err) {
+                console.error(err);
+                showSearchUI("Search Error. Try again.");
             }
         }
 
@@ -368,8 +461,8 @@
 
             } catch (err) {
                 console.error("API Error", err);
-                elements.status.style.display = 'block';
-                elements.status.innerText = "Weather unavailable.";
+                elements.statusMsg.innerText = "Weather unavailable.";
+                elements.statusContainer.style.display = 'flex';
             }
         }
 
@@ -408,7 +501,7 @@
                 state.weatherCode = current.weather_code;
                 state.isDay = current.is_day; // Respect actual day/night
                 state.tempDisplay = `${Math.round(current.temperature_2m)}°`;
-                state.descDisplay = getWeatherDescription(state.weatherCode);
+                state.descDisplay = state.city ? `${state.city} • ${getWeatherDescription(state.weatherCode)}` : getWeatherDescription(state.weatherCode);
                 state.subTextDisplay = `Feels like ${Math.round(current.apparent_temperature)}°`;
             } else {
                 // FUTURE: Use Forecast Data
